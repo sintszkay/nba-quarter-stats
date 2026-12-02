@@ -4,6 +4,7 @@ on:
   schedule:
     - cron: '0 16 * * *'    # 美东中午：记录当天比赛的盘前快照
     - cron: '30 22 * * *'   # 美东傍晚：开赛前快照
+    - cron: '15 23 * * *'   # 美东 18:15：19:00 场开赛前 45 分钟，抓临场伤缺
     - cron: '30 1 * * *'    # 晚场开赛前快照，结算早场
     - cron: '30 7 * * *'    # 全部打完：抓比分、结算
   workflow_dispatch:
@@ -46,6 +47,7 @@ jobs:
           node --dns-result-order=ipv4first qstats.js ${{ github.event.inputs.qs_limit || 400 }} || echo "qstats.js 失败，继续"
           node --dns-result-order=ipv4first pm.js || echo "pm.js 失败，继续"
           node --dns-result-order=ipv4first ledger.js || echo "ledger.js 失败，继续"
+          node --dns-result-order=ipv4first injury.js || echo "injury.js 失败，继续"
           node build.js
           node journal-build.js
           mkdir -p site/journal && cp index.html site/index.html && cp mean-reversion.html site/ && cp -r hist site/hist && (cp qs-data.js site/ || true) && cp journal/*.html site/journal/

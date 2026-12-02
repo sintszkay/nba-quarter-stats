@@ -123,6 +123,11 @@ footer { color: var(--muted); font-size: 12px }
 .path b { color: var(--ink) }
 .up9 { color: var(--win) } .dn9 { color: var(--lose) }
 .upset { font-size: 12px; color: var(--accent); font-weight: 600 }
+.chip.ij { display: inline-block; font-size: 11px; padding: 1px 7px; margin: 1px 3px 1px 0; white-space: nowrap }
+.chip.q { border-color: var(--accent); color: var(--accent); background: none }
+.ijl { display: block; color: var(--muted); font-size: 11px; white-space: nowrap }
+.ijok { color: var(--muted); font-size: 12px }
+.injt { margin-top: 10px } .injt table { font-size: 12px } .injt td.core { font-weight: 600 }
 .spark { display: block }
 .games tr.clk { cursor: pointer } .games tr.clk:hover td { background: var(--mid) } .games tr.open td { background: var(--mid) }
 .games tr.det > td { white-space: normal; padding: 10px 8px 16px; background: var(--panel) }
@@ -182,6 +187,7 @@ footer { color: var(--muted); font-size: 12px }
   <section class="panel pmv" id="lgPendBox">
     <h2>待开赛</h2>
     <p class="sub">最近一次更新时的盘前价格（买卖中间价）。走势 = 市场上线以来每小时的价格（热门视角），点击一行看大图。开赛后走势冻结为完整的盘前记录（开赛前 2 小时内每 10 分钟一点），结算后移到下面的比赛台账，点开仍可查看。</p>
+    <p class="sub" id="lgInjSub">主力伤缺：ESPN 伤停名单对照各队主力（本季场均上场时间队内前 5、且 ≥24 分钟）。红色＝缺阵或大概率缺阵，橙色＝出战成疑／每日观察；已连续缺席 ≥5 场的列为“长期”，市场通常早已定价。🆕＝状态在最近一次价格快照之后才更新。热门较开盘跌 ≥5¢ 而热门没有新增主力伤缺时，标出“核对”。</p>
     <div class="scroll"><table class="games" id="lgPend"></table></div>
   </section>
 
@@ -682,6 +688,37 @@ calc();
 // ---------- PM 台账 ----------
 const LEDGER = __LEDGER__.map(r => { const [d, s, t, start, home, away, op, h24, h1, cl, snap, snapT, hf, af, hw, settled, vol, gid, hist, sp, spo] = r;
   return { d, s, t, start, home, away, op, h24, h1, cl, snap, snapT, hf, af, hw, settled, vol, gid, hist, sp: sp ?? null, spo: spo ?? null }; });
+// ---- 主力伤缺校验（injury.js）----
+const INJ = __INJ__;
+const CORE_N = 5, CORE_MIN = 24, LONG_OUT = 5;
+const INJ_CN = { 'Out': '缺阵', 'Doubtful': '大概率缺阵', 'Questionable': '出战成疑', 'Day-To-Day': '每日观察', 'Probable': '大概率出战' };
+const injList = gid => (INJ[gid] || []).map(([team, name, status, mpg, ppg, rnk, missed, upd, first, detail]) => ({ team, name, status, mpg, ppg, rnk, missed, upd, first, detail,
+  core: rnk !== null && rnk <= CORE_N && mpg >= CORE_MIN, long: missed >= LONG_OUT,
+  out: /^(Out|Doubtful)$/i.test(status || ''), q: /^(Questionable|Day-To-Day|GTD)/i.test(status || '') }));
+const lastName = n => n.split(' ').slice(1).join(' ') || n;
+const escH = t => String(t ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
+// 待开赛表格里的一格：fh = 主队是热门，dl = 热门较开盘变化（¢）
+function injCell(r, fh, dl) {
+  const chk = (META.injChk || {})[r.gid]; if (!chk) return '<span class="ijok" title="这场没有做过伤停校验">—</span>';
+  const L = injList(r.gid).filter(x => x.core), fav = fh ? r.home : r.away;
+  const fresh = L.filter(x => !x.long && (x.out || x.q)), longL = L.filter(x => x.long && x.out);
+  const after = x => r.snapT && x.upd && x.upd > r.snapT;
+  let h = fresh.map(x => `<span class="chip ij ${x.out ? 'down' : 'q'}" title="${escH(x.name)} · ${escH(INJ_CN[x.status] || x.status)}${x.detail ? ' · ' + escH(x.detail) : ''} · 场均 ${x.mpg} 分钟 / ${x.ppg} 分 · 状态更新 ${x.upd ? fmtLocal(x.upd) : '—'}">${x.team} ${escH(lastName(x.name))} ${x.out ? '缺' : '疑'}${after(x) ? ' 🆕' : ''}</span>`).join('');
+  if (!fresh.length) h = '<span class="ijok">✓ 无新增</span>';
+  if (longL.length) h += `<small class="ijl">长期：${longL.map(x => x.team + ' ' + escH(lastName(x.name))).join('、')}</small>`;
+  if (dl !== null && dl <= -5 && !fresh.some(x => x.team === fav && x.out))
+    h += `<small class="ijl"><span class="chip ij warn" title="热门较开盘跌了 ${(-dl).toFixed(1)}¢，但热门没有新增主力缺阵：核对对手主力是否复出、轮休或其他消息">核对：跌 ${(-dl).toFixed(1)}¢ 无伤缺</span></small>`;
+  return h;
+}
+// 点开一行时的完整伤停表
+function injDetail(r) {
+  const L = injList(r.gid); if (!L.length) return '';
+  L.sort((a, b) => (b.core - a.core) || ((b.mpg ?? 0) - (a.mpg ?? 0)));
+  return `<div class="injt scroll"><table class="games"><thead><tr><th>球队</th><th>球员</th><th>状态</th><th>伤病</th><th>场均分钟</th><th>场均得分</th><th>队内分钟排名</th><th>连续缺席</th><th>状态更新</th></tr></thead><tbody>` +
+    L.map(x => `<tr><td>${x.team}</td><td class="${x.core ? 'core' : ''}">${escH(x.name)}${x.core ? ' · 主力' : ''}</td><td>${escH(INJ_CN[x.status] || x.status || '—')}</td><td>${escH(x.detail || '—')}</td>
+      <td class="num">${x.mpg ?? '—'}</td><td class="num">${x.ppg ?? '—'}</td><td class="num">${x.rnk ?? '—'}</td><td class="num">${x.missed} 场${x.long ? '（长期）' : ''}</td><td class="num">${x.upd ? fmtLocal(x.upd) : '—'}</td></tr>`).join('') +
+    `</tbody></table><p class="sub">来源：ESPN 伤停名单，${(META.injChk || {})[r.gid] ? fmtLocal(META.injChk[r.gid]) : '—'} 校验（开赛后不再更新）；开赛前以 NBA 官方伤病报告为准。</p></div>`;
+}
 // 让分文字：主队视角的让分 → “NYK −5.5”（让分的一方）/ “PK”
 const spTxt = (r, x) => x === null || x === undefined ? '' : x === 0 ? 'PK' : x < 0 ? `${r.home} −${-x}` : `${r.away} −${x}`;
 const spCell = r => r.sp === null ? '—' : spTxt(r, r.sp) + (r.spo !== null && r.spo !== r.sp ? ` <small>开 ${spTxt(r, r.spo)}</small>` : '');
@@ -768,7 +805,7 @@ function toggleRow(tr, r, flip, team, live, cols) {
   const key = r.d + r.home + r.away, nx = tr.nextElementSibling;
   if (nx && nx.classList.contains('det')) { nx.remove(); tr.classList.remove('open'); lgOpen.delete(key); return; }
   lgOpen.add(key); tr.classList.add('open');
-  const det = document.createElement('tr'); det.className = 'det'; det.innerHTML = `<td colspan="${cols}"><div class="tlbox"><span class="sub">载入走势…</span></div></td>`;
+  const det = document.createElement('tr'); det.className = 'det'; det.innerHTML = `<td colspan="${cols}"><div class="tlbox"><span class="sub">载入走势…</span></div>${injDetail(r)}</td>`;
   tr.after(det);
   getHist(r, h => { const box = det.querySelector('.tlbox');
     if (!h) { box.innerHTML = `<span class="sub">${HIST_LOAD.failed ? '走势文件没有载入（本地打开时 hist 文件夹要和 index.html 放在一起）' : '这场没有盘前走势记录'}</span>`; return; }
@@ -840,16 +877,16 @@ function renderLG() {
   $('lgPendBox').hidden = !pend.length;
   const nowMs = Date.now(), started = r => r.start && Date.parse(r.start) <= nowMs;
   const pp = r => { const h = r.hist; return h && !r.settled && started(r) ? h.at(-1)[1] / 1000 : r.snap ?? r.cl; }; // 已开赛：用冻结走势的最后一点（开赛价）
-  $('lgPend').innerHTML = '<thead><tr><th>开赛（本地时间）</th><th>对阵</th><th>主队价格</th><th>客队价格</th><th>让分</th><th>热门走势</th><th>较开盘</th><th>记录时间</th><th></th></tr></thead><tbody>' +
+  $('lgPend').innerHTML = '<thead><tr><th>开赛（本地时间）</th><th>对阵</th><th>主队价格</th><th>客队价格</th><th>让分</th><th>热门走势</th><th>较开盘</th><th>主力伤缺</th><th>记录时间</th><th></th></tr></thead><tbody>' +
     pend.map((r, i) => { const p = pp(r); if (p === null || p === undefined) return ''; const fh = p >= .5, st = started(r);
       const h = r.hist, f0 = h ? firstPt(h) : null;
       const dl = h ? ((fh ? h.at(-1)[1] - f0[1] : f0[1] - h.at(-1)[1]) / 10) : null;
       return `<tr class="clk" data-pi="${i}"><td class="num">${r.start ? fmtLocal(r.start) : r.d}${st ? ' <small>已开赛</small>' : ''}</td><td>${r.away} @ ${r.home}</td>
         <td class="num">${fh ? '<b>' : ''}${r.home} ${c1(p)}¢${fh ? '</b>' : ''}</td><td class="num">${!fh ? '<b>' : ''}${r.away} ${c1(1 - p)}¢${!fh ? '</b>' : ''}</td><td class="num">${spCell(r)}</td>
-        <td>${h ? sparkSVG(h, !fh) : '—'}</td><td class="num ${dl === null ? '' : dl >= 1 ? 'up9' : dl <= -1 ? 'dn9' : ''}">${dl === null ? '—' : (dl >= 0 ? '+' : '') + dl.toFixed(1) + '¢'}</td>
+        <td>${h ? sparkSVG(h, !fh) : '—'}</td><td class="num ${dl === null ? '' : dl >= 1 ? 'up9' : dl <= -1 ? 'dn9' : ''}">${dl === null ? '—' : (dl >= 0 ? '+' : '') + dl.toFixed(1) + '¢'}</td><td>${injCell(r, fh, dl)}</td>
         <td class="num">${st ? '开赛价·已冻结' : r.snapT ? fmtLocal(r.snapT) : '—'}</td><td class="caret">▾</td></tr>`; }).join('') + '</tbody>';
   $('lgPend').onclick = e => { const tr = e.target.closest('tr.clk'); if (!tr) return; const r = pend[+tr.dataset.pi], fh = pp(r) >= .5;
-    toggleRow(tr, r, !fh, fh ? r.home : r.away, !started(r), 9); };
+    toggleRow(tr, r, !fh, fh ? r.home : r.away, !started(r), 10); };
   for (const tr of $('lgPend').querySelectorAll('tr.clk')) { const r = pend[+tr.dataset.pi], k = r.d + r.home + r.away; if (lgOpen.has(k)) { lgOpen.delete(k); tr.click(); } }
 
   // 比赛台账

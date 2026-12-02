@@ -45,8 +45,17 @@ try {
   fs.writeFileSync(path.join(__dirname, 'qs-data.js'), `QS_LOAD(${JSON.stringify(QS)});`);
   meta.qsGames = QS.filter(Boolean).length;
 } catch (e) { /* 还没跑过 qstats.js */ }
+// 主力伤缺校验（injury.js 抓取）：未开赛 + 最近 3 天的比赛，按 game_id 分组
+let inj = {};
+try {
+  const since = new Date(Date.now() - 3 * 864e5).toISOString().slice(0, 10);
+  for (const r of db.prepare(`SELECT i.* FROM pm_injury i JOIN pm_ledger l ON l.game_id=i.game_id WHERE i.active=1 AND l.date>=? ORDER BY i.mpg DESC`).all(since))
+    (inj[r.game_id] ??= []).push([r.team, r.name, r.status, r.mpg, r.ppg, r.rnk, r.missed, r.upd, r.first_seen, r.detail]);
+  meta.injAt = db.prepare('SELECT MAX(at) u FROM pm_injury_check').get().u;
+  meta.injChk = Object.fromEntries(db.prepare(`SELECT c.game_id, c.at FROM pm_injury_check c JOIN pm_ledger l ON l.game_id=c.game_id WHERE l.date>=?`).all(since).map(r => [r.game_id, r.at]));
+} catch (e) { /* 还没跑过 injury.js */ }
 meta.pmFetched = pm.length ? pm.map(r => r.as_of).sort().at(-1) : null;
 const html = fs.readFileSync(path.join(__dirname, 'template.html'), 'utf8')
-  .replace('__DATA__', JSON.stringify(rows)).replace('__META__', JSON.stringify(meta)).replace('__PM__', JSON.stringify(pm)).replace('__LEDGER__', JSON.stringify(ledger));
+  .replace('__DATA__', JSON.stringify(rows)).replace('__META__', JSON.stringify(meta)).replace('__PM__', JSON.stringify(pm)).replace('__LEDGER__', JSON.stringify(ledger)).replace('__INJ__', () => JSON.stringify(inj));
 fs.writeFileSync(path.join(__dirname, 'index.html'), html);
 console.log(`index.html 已生成：${rows.length} 场，PM 盘口 ${pm.length} 场，台账 ${ledger.length} 场，${(html.length / 1024).toFixed(0)} KB`);
