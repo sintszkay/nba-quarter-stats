@@ -6,7 +6,7 @@ const REPO = 'https://github.com/sintszkay/nba-quarter-stats';
 const SITE = 'https://sintszkay.github.io/nba-quarter-stats/';
 
 const esc = s => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-const link = u => u === 'README.md' ? 'index.html' : u === '../README.md' ? REPO + '#readme' : /^\d{4}-\d{2}-\d{2}\.md$/.test(u) ? u.replace(/\.md$/, '.html') : u;
+const link = u => u === 'README.md' ? 'index.html' : u === '../README.md' ? REPO + '#readme' : /^\d{4}-\d{2}-\d{2}(-review|-outlook)?\.md$/.test(u) ? u.replace(/\.md$/, '.html') : u;
 const inline = s => esc(s)
   .replace(/`([^`]+)`/g, '<code>$1</code>')
   .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
@@ -82,7 +82,11 @@ ${body}
 </body></html>
 `;
 
-const files = fs.readdirSync(DIR).filter(f => /^\d{4}-\d{2}-\d{2}\.md$/.test(f)).sort().reverse();
+// 文件名：YYYY-MM-DD.md（旧版合并日志）、YYYY-MM-DD-review.md（当日交易复盘）、YYYY-MM-DD-outlook.md（明日交易展望）
+const ORD = { '-outlook': 0, '-review': 1, '': 2 };
+const stem = f => f.replace(/\.md$/, ''), kind = f => (stem(f).match(/-(review|outlook)$/) || [''])[0];
+const files = fs.readdirSync(DIR).filter(f => /^\d{4}-\d{2}-\d{2}(-review|-outlook)?\.md$/.test(f))
+  .sort((a, b) => b.slice(0, 10).localeCompare(a.slice(0, 10)) || ORD[kind(a)] - ORD[kind(b)]);
 const nav = `<a href="index.html">交易日志</a><a href="${SITE}">数据网页</a><a href="${REPO}">GitHub</a>`;
 for (const f of files) {
   const md = fs.readFileSync(path.join(DIR, f), 'utf8');
@@ -91,7 +95,8 @@ for (const f of files) {
 }
 // 目录：用 README.md 的表格描述
 const idx = fs.existsSync(path.join(DIR, 'README.md')) ? fs.readFileSync(path.join(DIR, 'README.md'), 'utf8') : '';
-const desc = {}; for (const m of idx.matchAll(/\|\s*\[(\d{4}-\d{2}-\d{2})\]\([^)]*\)\s*\|\s*([^|]+)\|/g)) desc[m[1]] = m[2].trim();
-const list = files.map(f => { const d = f.slice(0, 10); return `<a href="${d}.html"><b>${d}</b><span>${esc(desc[d] || '')}</span></a>`; }).join('\n');
-fs.writeFileSync(path.join(DIR, 'index.html'), page('交易日志', `<h1>交易日志</h1><p>每日赛事分析、操作复盘与次日预判（香港时间日期）。</p><div class="list">${list}</div>`, nav));
+const desc = {}; for (const m of idx.matchAll(/\|\s*\[(\d{4}-\d{2}-\d{2}(?:-review|-outlook)?)\]\([^)]*\)\s*\|\s*([^|]+)\|/g)) desc[m[1]] = m[2].trim();
+const TAG = { '-review': '复盘', '-outlook': '展望', '': '' };
+const list = files.map(f => { const k = stem(f), t = TAG[kind(f)]; return `<a href="${k}.html"><b>${k.slice(0, 10)}${t ? ' ' + t : ''}</b><span>${esc(desc[k] || '')}</span></a>`; }).join('\n');
+fs.writeFileSync(path.join(DIR, 'index.html'), page('交易日志', `<h1>交易日志</h1><p>每日两篇（香港时间日期）：当日交易复盘、明日交易展望。2026-12-01 及以前为合并版。</p><div class="list">${list}</div>`, nav));
 console.log(`日志 HTML 已生成：${files.length} 篇 + 目录`);
