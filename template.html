@@ -187,7 +187,7 @@ footer { color: var(--muted); font-size: 12px }
   <section class="panel pmv" id="lgPendBox">
     <h2>待开赛</h2>
     <p class="sub">最近一次更新时的盘前价格（买卖中间价）。走势 = 市场上线以来每小时的价格（热门视角），点击一行看大图。开赛后走势冻结为完整的盘前记录（开赛前 2 小时内每 10 分钟一点），结算后移到下面的比赛台账，点开仍可查看。</p>
-    <p class="sub" id="lgInjSub">主力伤缺：ESPN 伤停名单对照各队主力（本季场均上场时间队内前 5、且 ≥24 分钟）。红色＝缺阵或大概率缺阵，橙色＝出战成疑／每日观察；已连续缺席 ≥5 场的列为“长期”，市场通常早已定价。🆕＝状态在最近一次价格快照之后才更新。热门较开盘跌 ≥5¢ 而热门没有新增主力伤缺时，标出“核对”。</p>
+    <p class="sub" id="lgInjSub">主力伤缺：ESPN 伤停名单对照各队主力（本季场均上场时间队内前 5、且 ≥24 分钟）。红色＝缺阵或大概率缺阵，橙色＝出战成疑／每日观察，或长期缺阵但 36 小时内更新过状态（例如改了复出日期，仍是新消息）；没有更新的长期缺阵（已连续缺席 ≥5 场）以灰字列出。绿色＝从伤停名单移除，可能复出。🆕＝状态在最近一次价格快照之后才更新。热门较开盘跌 ≥5¢、ESPN 却查不到对应消息时，标出“核对”：价格常比 ESPN 名单更早反映消息，开赛前要再看一次。</p>
     <div class="scroll"><table class="games" id="lgPend"></table></div>
   </section>
 
@@ -692,7 +692,8 @@ const LEDGER = __LEDGER__.map(r => { const [d, s, t, start, home, away, op, h24,
 const INJ = __INJ__;
 const CORE_N = 5, CORE_MIN = 24, LONG_OUT = 5;
 const INJ_CN = { 'Out': '缺阵', 'Doubtful': '大概率缺阵', 'Questionable': '出战成疑', 'Day-To-Day': '每日观察', 'Probable': '大概率出战' };
-const injList = gid => (INJ[gid] || []).map(([team, name, status, mpg, ppg, rnk, missed, upd, first, detail]) => ({ team, name, status, mpg, ppg, rnk, missed, upd, first, detail,
+const injList = gid => (INJ[gid] || []).map(([team, name, status, mpg, ppg, rnk, missed, upd, first, detail, active, lastSeen]) => ({ team, name, status, mpg, ppg, rnk, missed, upd, first, detail,
+  active: active !== 0, lastSeen,
   core: rnk !== null && rnk <= CORE_N && mpg >= CORE_MIN, long: missed >= LONG_OUT,
   out: /^(Out|Doubtful)$/i.test(status || ''), q: /^(Questionable|Day-To-Day|GTD)/i.test(status || '') }));
 const lastName = n => n.split(' ').slice(1).join(' ') || n;
@@ -700,22 +701,30 @@ const escH = t => String(t ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': 
 // 待开赛表格里的一格：fh = 主队是热门，dl = 热门较开盘变化（¢）
 function injCell(r, fh, dl) {
   const chk = (META.injChk || {})[r.gid]; if (!chk) return '<span class="ijok" title="这场没有做过伤停校验">—</span>';
-  const L = injList(r.gid).filter(x => x.core), fav = fh ? r.home : r.away;
-  const fresh = L.filter(x => !x.long && (x.out || x.q)), longL = L.filter(x => x.long && x.out);
+  const all = injList(r.gid), fav = fh ? r.home : r.away, dog = fh ? r.away : r.home;
+  const recent = x => x.upd && Date.parse(chk) - Date.parse(x.upd) <= 36 * 3600e3; // 36 小时内更新过状态
+  const L = all.filter(x => x.active && x.core);
+  const fresh = L.filter(x => !x.long && (x.out || x.q)), longUpd = L.filter(x => x.long && x.out && recent(x)), longL = L.filter(x => x.long && x.out && !recent(x));
+  // 名单移除：上次校验还在、这次不在。只列主力、长期缺阵或本季几乎没上场的（复出的球星多半属于后两类）
+  const gone = all.filter(x => !x.active && (x.core || x.long || x.mpg === null));
   const after = x => r.snapT && x.upd && x.upd > r.snapT;
-  let h = fresh.map(x => `<span class="chip ij ${x.out ? 'down' : 'q'}" title="${escH(x.name)} · ${escH(INJ_CN[x.status] || x.status)}${x.detail ? ' · ' + escH(x.detail) : ''} · 场均 ${x.mpg} 分钟 / ${x.ppg} 分 · 状态更新 ${x.upd ? fmtLocal(x.upd) : '—'}">${x.team} ${escH(lastName(x.name))} ${x.out ? '缺' : '疑'}${after(x) ? ' 🆕' : ''}</span>`).join('');
-  if (!fresh.length) h = '<span class="ijok">✓ 无新增</span>';
+  const tip = x => `${escH(x.name)} · ${escH(INJ_CN[x.status] || x.status)}${x.detail ? ' · ' + escH(x.detail) : ''} · 场均 ${x.mpg ?? '—'} 分钟 / ${x.ppg ?? '—'} 分 · 状态更新 ${x.upd ? fmtLocal(x.upd) : '—'}`;
+  let h = fresh.map(x => `<span class="chip ij ${x.out ? 'down' : 'q'}" title="${tip(x)}">${x.team} ${escH(lastName(x.name))} ${x.out ? '缺' : '疑'}${after(x) ? ' 🆕' : ''}</span>`).join('') +
+    longUpd.map(x => `<span class="chip ij q" title="${tip(x)} · 已连续缺席 ${x.missed} 场，但状态刚更新">${x.team} ${escH(lastName(x.name))} 长期·有更新${after(x) ? ' 🆕' : ''}</span>`).join('') +
+    gone.map(x => `<span class="chip ij up" title="${escH(x.name)} 上次校验仍为“${escH(INJ_CN[x.status] || x.status)}”（${x.lastSeen ? fmtLocal(x.lastSeen) : '—'}），这次已不在 ESPN 伤停名单：可能复出">${x.team} ${escH(lastName(x.name))} 移除</span>`).join('');
+  if (!h) h = '<span class="ijok">✓ 无新增</span>';
   if (longL.length) h += `<small class="ijl">长期：${longL.map(x => x.team + ' ' + escH(lastName(x.name))).join('、')}</small>`;
-  if (dl !== null && dl <= -5 && !fresh.some(x => x.team === fav && x.out))
-    h += `<small class="ijl"><span class="chip ij warn" title="热门较开盘跌了 ${(-dl).toFixed(1)}¢，但热门没有新增主力缺阵：核对对手主力是否复出、轮休或其他消息">核对：跌 ${(-dl).toFixed(1)}¢ 无伤缺</span></small>`;
+  const explained = fresh.some(x => x.team === fav && x.out) || longUpd.some(x => x.team === fav) || gone.some(x => x.team === dog);
+  if (dl !== null && dl <= -5 && !explained)
+    h += `<small class="ijl"><span class="chip ij warn" title="热门较开盘跌了 ${(-dl).toFixed(1)}¢，ESPN 伤停名单里找不到对应消息（热门没有新增主力缺阵，对手也没有人从名单移除）。价格常比 ESPN 更早反映消息，开赛前再看一次">核对：跌 ${(-dl).toFixed(1)}¢ ESPN 暂无消息</span></small>`;
   return h;
 }
 // 点开一行时的完整伤停表
 function injDetail(r) {
   const L = injList(r.gid); if (!L.length) return '';
-  L.sort((a, b) => (b.core - a.core) || ((b.mpg ?? 0) - (a.mpg ?? 0)));
+  L.sort((a, b) => (b.active - a.active) || (b.core - a.core) || ((b.mpg ?? 0) - (a.mpg ?? 0)));
   return `<div class="injt scroll"><table class="games"><thead><tr><th>球队</th><th>球员</th><th>状态</th><th>伤病</th><th>场均分钟</th><th>场均得分</th><th>队内分钟排名</th><th>连续缺席</th><th>状态更新</th></tr></thead><tbody>` +
-    L.map(x => `<tr><td>${x.team}</td><td class="${x.core ? 'core' : ''}">${escH(x.name)}${x.core ? ' · 主力' : ''}</td><td>${escH(INJ_CN[x.status] || x.status || '—')}</td><td>${escH(x.detail || '—')}</td>
+    L.map(x => `<tr><td>${x.team}</td><td class="${x.core ? 'core' : ''}">${escH(x.name)}${x.core ? ' · 主力' : ''}</td><td>${x.active ? escH(INJ_CN[x.status] || x.status || '—') : `名单移除（上次：${escH(INJ_CN[x.status] || x.status || '—')}）`}</td><td>${escH(x.detail || '—')}</td>
       <td class="num">${x.mpg ?? '—'}</td><td class="num">${x.ppg ?? '—'}</td><td class="num">${x.rnk ?? '—'}</td><td class="num">${x.missed} 场${x.long ? '（长期）' : ''}</td><td class="num">${x.upd ? fmtLocal(x.upd) : '—'}</td></tr>`).join('') +
     `</tbody></table><p class="sub">来源：ESPN 伤停名单，${(META.injChk || {})[r.gid] ? fmtLocal(META.injChk[r.gid]) : '—'} 校验（开赛后不再更新）；开赛前以 NBA 官方伤病报告为准。</p></div>`;
 }

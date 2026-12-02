@@ -84,6 +84,9 @@ const upInj = db.prepare(`INSERT INTO pm_injury VALUES (?,?,?,?,?,?,?,?,?,?,?,?,
 async function injOne(g, R) {
   const s = await summary(g.game_id); if (!s) return;
   const now = new Date().toISOString();
+  // ESPN 偶尔返回空的伤停字段：之前有记录时跳过本次，免得把所有人误标为“名单移除”
+  const had = db.prepare('SELECT COUNT(*) n FROM pm_injury WHERE game_id=? AND active=1').get(g.game_id).n;
+  if (had && !(s.injuries || []).some(t => (t.injuries || []).length)) { console.log(`  ${g.away}@${g.home} 伤停字段为空，跳过`); return; }
   db.exec('BEGIN');
   try {
     db.prepare('UPDATE pm_injury SET active=0 WHERE game_id=?').run(g.game_id);
@@ -115,7 +118,8 @@ async function injOne(g, R) {
   const isCore = r => r.rnk !== null && r.rnk <= CORE_N && r.mpg >= CORE_MIN;
   for (const g of pend) {
     const L = db.prepare(`SELECT * FROM pm_injury WHERE game_id=? AND active=1`).all(g.game_id).filter(isCore);
+    const gone = db.prepare(`SELECT * FROM pm_injury WHERE game_id=? AND active=0`).all(g.game_id);
     const txt = L.map(r => `${r.team} ${r.name}(${r.status}${r.missed >= LONG_OUT ? '·长期' : ''}, ${r.mpg}分钟)`).join('，');
-    console.log(`  ${g.away} @ ${g.home}  ${txt || '主力无伤停'}`);
+    console.log(`  ${g.away} @ ${g.home}  ${txt || '主力无伤停'}${gone.length ? '  名单移除：' + gone.map(r => r.team + ' ' + r.name).join('，') : ''}`);
   }
 })();

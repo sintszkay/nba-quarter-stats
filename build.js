@@ -49,8 +49,8 @@ try {
 let inj = {};
 try {
   const since = new Date(Date.now() - 3 * 864e5).toISOString().slice(0, 10);
-  for (const r of db.prepare(`SELECT i.* FROM pm_injury i JOIN pm_ledger l ON l.game_id=i.game_id WHERE i.active=1 AND l.date>=? ORDER BY i.mpg DESC`).all(since))
-    (inj[r.game_id] ??= []).push([r.team, r.name, r.status, r.mpg, r.ppg, r.rnk, r.missed, r.upd, r.first_seen, r.detail]);
+  for (const r of db.prepare(`SELECT i.* FROM pm_injury i JOIN pm_ledger l ON l.game_id=i.game_id WHERE l.date>=? ORDER BY i.mpg DESC`).all(since))
+    (inj[r.game_id] ??= []).push([r.team, r.name, r.status, r.mpg, r.ppg, r.rnk, r.missed, r.upd, r.first_seen, r.detail, r.active, r.last_seen]);
   meta.injAt = db.prepare('SELECT MAX(at) u FROM pm_injury_check').get().u;
   meta.injChk = Object.fromEntries(db.prepare(`SELECT c.game_id, c.at FROM pm_injury_check c JOIN pm_ledger l ON l.game_id=c.game_id WHERE l.date>=?`).all(since).map(r => [r.game_id, r.at]));
 } catch (e) { /* 还没跑过 injury.js */ }
