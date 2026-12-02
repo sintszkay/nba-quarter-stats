@@ -54,8 +54,42 @@ try {
   meta.injAt = db.prepare('SELECT MAX(at) u FROM pm_injury_check').get().u;
   meta.injChk = Object.fromEntries(db.prepare(`SELECT c.game_id, c.at FROM pm_injury_check c JOIN pm_ledger l ON l.game_id=c.game_id WHERE l.date>=?`).all(since).map(r => [r.game_id, r.at]));
 } catch (e) { /* 还没跑过 injury.js */ }
+// 待验证假设 A（2026-12-02 固定，只记录不下注）：
+//   热门开赛前 24h 跌 ≥5¢，且热门主力新增缺阵、或冷门主力复出 → 开赛价买冷门，持有到结算
+//   “接近”：跌 4–5¢ 且有解释，或跌 ≥5¢ 但热门主力只是出战成疑 —— 只用来事后检查门槛
+// 每场 = [标签 hit/near, 跌幅¢, 原因, 冷门, 冷门价, 每份盈亏(结算后，吃单), 冷门是否赢]
+let hyp = {};
+try {
+  const chk = new Set(db.prepare('SELECT game_id FROM pm_injury_check').all().map(r => r.game_id));
+  const injBy = {};
+  for (const r of db.prepare('SELECT * FROM pm_injury').all()) (injBy[r.game_id] ??= []).push(r);
+  const now = Date.now() / 1000, fee = p => 0.05 * p * (1 - p);
+  for (const r of db.prepare(`SELECT game_id, start, status, h24_p, close_p, snap_p, hist, home, away, home_won FROM pm_ledger WHERE status IN ('settled','pending')`).all()) {
+    if (!chk.has(r.game_id) || !r.start) continue;
+    const t0 = Date.parse(r.start) / 1000, started = now >= t0;
+    let h24 = r.h24_p;
+    if (h24 === null && r.hist) { const H = JSON.parse(r.hist); if (H.length && H[0][0] <= t0 - 26 * 3600) { for (const [t, p] of H) { if (t <= t0 - 86400) h24 = p; else break; } } }
+    const cur = started ? r.close_p : r.snap_p;
+    if (h24 === null || h24 === undefined || cur === null || cur === undefined) continue;
+    const fh = h24 >= 0.5, fav = fh ? r.home : r.away, dog = fh ? r.away : r.home;
+    const drop = Math.round(((fh ? h24 - cur : cur - h24)) * 1000) / 10;
+    const core = x => x.rnk !== null && x.rnk <= 5 && x.mpg >= 24;
+    const I = injBy[r.game_id] || [];
+    const favOut = I.filter(x => x.active && x.team === fav && core(x) && x.missed < 5 && /^(Out|Doubtful)$/i.test(x.status || ''));
+    const favQ = I.filter(x => x.active && x.team === fav && core(x) && x.missed < 5 && /^(Questionable|Day-To-Day)/i.test(x.status || ''));
+    const dogRet = I.filter(x => !x.active && x.team === dog && x.missed >= 3 && x.mpg >= 24);
+    const expl = favOut.length + dogRet.length > 0;
+    const tag = drop >= 5 && expl ? 'hit' : (drop >= 4 && drop < 5 && expl) || (drop >= 5 && !expl && favQ.length) ? 'near' : null;
+    if (!tag) continue;
+    const why = [...favOut.map(x => `${fav} ${x.name} 缺`), ...favQ.map(x => `${fav} ${x.name} 疑`), ...dogRet.map(x => `${dog} ${x.name} 复出`)].join('、');
+    const dogP = Math.round((fh ? 1 - cur : cur) * 1000) / 1000;
+    let pnl = null, dogWon = null;
+    if (r.status === 'settled' && r.home_won !== null) { dogWon = (r.home_won === 1) === (dog === r.home) ? 1 : 0; pnl = Math.round((dogWon - dogP - fee(dogP) - 0.01) * 1000) / 1000; }
+    hyp[r.game_id] = [tag, drop, why, dog, dogP, pnl, dogWon];
+  }
+} catch (e) { /* 还没跑过 injury.js */ }
 meta.pmFetched = pm.length ? pm.map(r => r.as_of).sort().at(-1) : null;
 const html = fs.readFileSync(path.join(__dirname, 'template.html'), 'utf8')
-  .replace('__DATA__', JSON.stringify(rows)).replace('__META__', JSON.stringify(meta)).replace('__PM__', JSON.stringify(pm)).replace('__LEDGER__', JSON.stringify(ledger)).replace('__INJ__', () => JSON.stringify(inj));
+  .replace('__DATA__', JSON.stringify(rows)).replace('__META__', JSON.stringify(meta)).replace('__PM__', JSON.stringify(pm)).replace('__LEDGER__', JSON.stringify(ledger)).replace('__INJ__', () => JSON.stringify(inj)).replace('__HYP__', () => JSON.stringify(hyp));
 fs.writeFileSync(path.join(__dirname, 'index.html'), html);
 console.log(`index.html 已生成：${rows.length} 场，PM 盘口 ${pm.length} 场，台账 ${ledger.length} 场，${(html.length / 1024).toFixed(0)} KB`);

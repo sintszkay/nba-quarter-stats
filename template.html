@@ -191,6 +191,13 @@ footer { color: var(--muted); font-size: 12px }
     <div class="scroll"><table class="games" id="lgPend"></table></div>
   </section>
 
+  <section class="panel pmv" id="hypBox" hidden>
+    <h2>待验证假设 A</h2>
+    <p class="sub">规则（2026-12-02 固定，<b>只记录、不下注</b>）：热门开赛前 24 小时跌 ≥5¢，且热门主力新增缺阵、或冷门主力复出 → 开赛价买冷门，持有到结算。回测（2024-25 至今，box score 反推伤缺）训练 +2.7¢、测试 +2.1¢，区间都跨过 0，需要样本外验证。“接近”＝跌 4–5¢ 且有解释，或跌 ≥5¢ 但热门主力只是出战成疑，单独统计，用来检查门槛。每份盈亏按开赛价买冷门、扣手续费 0.05×p×(1−p) 和 1¢ 滑点。</p>
+    <div class="stats" id="hypStats"></div>
+    <div class="scroll"><table class="games" id="hypTb"></table></div>
+  </section>
+
   <section class="panel pmv">
     <h2>比赛台账</h2>
     <p class="sub" id="lgGlSub"></p>
@@ -688,6 +695,25 @@ calc();
 // ---------- PM 台账 ----------
 const LEDGER = __LEDGER__.map(r => { const [d, s, t, start, home, away, op, h24, h1, cl, snap, snapT, hf, af, hw, settled, vol, gid, hist, sp, spo] = r;
   return { d, s, t, start, home, away, op, h24, h1, cl, snap, snapT, hf, af, hw, settled, vol, gid, hist, sp: sp ?? null, spo: spo ?? null }; });
+// ---- 待验证假设 A ----
+const HYP = __HYP__;
+const hypOf = gid => { const h = HYP[gid]; return h ? { tag: h[0], drop: h[1], why: h[2], dog: h[3], dogP: h[4], pnl: h[5], dogWon: h[6] } : null; };
+function renderHyp() {
+  const rows = LEDGER.filter(r => HYP[r.gid] && r.start && Date.parse(r.start) <= Date.now()).map(r => ({ r, h: hypOf(r.gid) })).sort((a, b) => a.r.start < b.r.start ? 1 : -1);
+  $('hypBox').hidden = !Object.keys(HYP).length;
+  const st = tag => { const L = rows.filter(x => x.h.tag === tag && x.h.pnl !== null); const n = L.length, w = L.filter(x => x.h.dogWon).length;
+    return [n, w, n ? L.reduce((s, x) => s + x.h.pnl, 0) / n * 100 : null]; };
+  const [n1, w1, m1] = st('hit'), [n2, w2, m2] = st('near');
+  const f = m => m === null ? '—' : (m >= 0 ? '+' : '') + m.toFixed(1) + '¢';
+  $('hypStats').innerHTML = [[n1, '符合（已结算）'], [n1 ? `${w1}/${n1}` : '—', '冷门赢'], [f(m1), '符合 · 平均每份'], [n2, '接近（已结算）'], [f(m2), '接近 · 平均每份']]
+    .map(([v, l]) => `<div><b>${v}</b><small>${l}</small></div>`).join('');
+  $('hypTb').innerHTML = '<thead><tr><th>开赛（本地时间）</th><th>对阵</th><th>标签</th><th>热门 24h 跌幅</th><th>原因</th><th>冷门开赛价</th><th>结果</th><th>每份盈亏</th></tr></thead><tbody>' +
+    (rows.length ? rows.map(({ r, h }) => `<tr><td class="num">${fmtLocal(r.start)}</td><td>${r.away} @ ${r.home}</td><td>${h.tag === 'hit' ? '<span class="chip ij up">符合</span>' : '<span class="chip ij q">接近</span>'}</td>
+      <td class="num">−${h.drop.toFixed(1)}¢</td><td>${escH(h.why)}</td><td class="num">${h.dog} ${c1(h.dogP)}¢</td>
+      <td>${h.dogWon === null ? '<small>未结算</small>' : `<span class="wl ${h.dogWon ? 'w' : 'l'}">${h.dog} ${h.dogWon ? 'W' : 'L'}</span>`}</td>
+      <td class="num ${h.pnl === null ? '' : h.pnl > 0 ? 'up9' : 'dn9'}">${h.pnl === null ? '—' : (h.pnl >= 0 ? '+' : '') + (h.pnl * 100).toFixed(1) + '¢'}</td></tr>`).join('')
+      : '<tr><td colspan="8" class="sub">还没有已开赛的样本。待开赛的比赛若符合，会在上面「主力伤缺」栏标出。</td></tr>') + '</tbody>';
+}
 // ---- 主力伤缺校验（injury.js）----
 const INJ = __INJ__;
 const CORE_N = 5, CORE_MIN = 24, LONG_OUT = 5;
@@ -701,6 +727,8 @@ const escH = t => String(t ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': 
 // 待开赛表格里的一格：fh = 主队是热门，dl = 热门较开盘变化（¢）
 function injCell(r, fh, dl) {
   const chk = (META.injChk || {})[r.gid]; if (!chk) return '<span class="ijok" title="这场没有做过伤停校验">—</span>';
+  const hp = hypOf(r.gid);
+  const hypTag = !hp ? '' : `<small class="ijl"><span class="chip ij ${hp.tag === 'hit' ? 'up' : 'q'}" title="待验证假设 A（只记录、不下注）：热门 24h 跌 ${hp.drop.toFixed(1)}¢；${escH(hp.why)}">假设 A ${hp.tag === 'hit' ? '符合' : '接近'} · ${hp.dog} ${c1(hp.dogP)}¢</span></small>`;
   const all = injList(r.gid), fav = fh ? r.home : r.away, dog = fh ? r.away : r.home;
   const recent = x => x.upd && Date.parse(chk) - Date.parse(x.upd) <= 36 * 3600e3; // 36 小时内更新过状态
   const L = all.filter(x => x.active && x.core);
@@ -715,6 +743,7 @@ function injCell(r, fh, dl) {
   if (!h) h = '<span class="ijok">✓ 无新增</span>';
   if (longL.length) h += `<small class="ijl">长期：${longL.map(x => x.team + ' ' + escH(lastName(x.name))).join('、')}</small>`;
   const explained = fresh.some(x => x.team === fav && x.out) || longUpd.some(x => x.team === fav) || gone.some(x => x.team === dog);
+  h += hypTag;
   if (dl !== null && dl <= -5 && !explained)
     h += `<small class="ijl"><span class="chip ij warn" title="热门较开盘跌了 ${(-dl).toFixed(1)}¢，ESPN 伤停名单里找不到对应消息（热门没有新增主力缺阵，对手也没有人从名单移除）。价格常比 ESPN 更早反映消息，开赛前再看一次">核对：跌 ${(-dl).toFixed(1)}¢ ESPN 暂无消息</span></small>`;
   return h;
@@ -849,6 +878,7 @@ function showTab() {
 const c1 = x => x === null || x === undefined ? '—' : Math.round(x * 100);
 const sgc = x => (x >= 0 ? '+' : '') + (x * 100).toFixed(1) + '¢';
 function renderLG() {
+  try { renderHyp(); } catch (e) { console.error(e); }
   try { localStorage.setItem('nbalg', JSON.stringify({ s: lg.s, team: lg.team, type: lg.type, f: lg.f, lo: lg.lo, hi: lg.hi, sortK: lg.sortK, sortD: lg.sortD })); } catch (e) {}
   $('lgS').value = lg.s; $('lgT').value = lg.team;
   if (document.activeElement !== $('lgLo')) $('lgLo').value = lg.lo; if (document.activeElement !== $('lgHi')) $('lgHi').value = lg.hi;
