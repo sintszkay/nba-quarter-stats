@@ -6,7 +6,7 @@ const REPO = 'https://github.com/sintszkay/nba-quarter-stats';
 const SITE = 'https://sintszkay.github.io/nba-quarter-stats/';
 
 const esc = s => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-const link = u => u === 'README.md' ? 'index.html' : u === '../README.md' ? REPO + '#readme' : /^\d{4}-\d{2}-\d{2}(-review|-outlook)?\.md$/.test(u) ? u.replace(/\.md$/, '.html') : u;
+const link = u => u === 'README.md' ? 'index.html' : u === '../README.md' ? REPO + '#readme' : /^(\d{4}-\d{2}-\d{2}(-review|-outlook)?|discipline)\.md$/.test(u) ? u.replace(/\.md$/, '.html') : u;
 const inline = s => esc(s)
   .replace(/`([^`]+)`/g, '<code>$1</code>')
   .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
@@ -87,8 +87,8 @@ const ORD = { '-outlook': 0, '-review': 1, '': 2 };
 const stem = f => f.replace(/\.md$/, ''), kind = f => (stem(f).match(/-(review|outlook)$/) || [''])[0];
 const files = fs.readdirSync(DIR).filter(f => /^\d{4}-\d{2}-\d{2}(-review|-outlook)?\.md$/.test(f))
   .sort((a, b) => b.slice(0, 10).localeCompare(a.slice(0, 10)) || ORD[kind(a)] - ORD[kind(b)]);
-const nav = `<a href="index.html">交易日志</a><a href="${SITE}">数据网页</a><a href="${REPO}">GitHub</a>`;
-for (const f of files) {
+const nav = `<a href="index.html">交易日志</a><a href="discipline.html">纪律清单</a><a href="${SITE}">数据网页</a><a href="${REPO}">GitHub</a>`;
+for (const f of [...files, ...(fs.existsSync(path.join(DIR, 'discipline.md')) ? ['discipline.md'] : [])]) {
   const md = fs.readFileSync(path.join(DIR, f), 'utf8');
   const title = (md.match(/^#\s+(.*)$/m) || [, f])[1];
   fs.writeFileSync(path.join(DIR, f.replace(/\.md$/, '.html')), page(title, md2html(md), nav));

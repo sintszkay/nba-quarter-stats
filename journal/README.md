@@ -1,6 +1,8 @@
 # 交易日志
 
-每日两篇（香港时间日期）：**当日交易复盘**（`YYYY-MM-DD-review`）与**明日交易展望**（`YYYY-MM-DD-outlook`）。2026-12-01 及以前为合并版。网页版：https://sintszkay.github.io/nba-quarter-stats/journal/
+每日两篇（香港时间日期）：**当日交易复盘**（`YYYY-MM-DD-review`）与**明日交易展望**（`YYYY-MM-DD-outlook`）。2026-12-01 及以前为合并版。
+
+**现行交易纪律：[纪律清单](discipline.md)**（2026-12-03 修订）网页版：https://sintszkay.github.io/nba-quarter-stats/journal/
 
 | 日期 | 内容 |
 |---|---|
