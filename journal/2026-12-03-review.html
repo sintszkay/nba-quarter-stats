@@ -68,7 +68,7 @@ strong { font-weight: 700 }
 <p>把今天的邏輯寫成可以檢驗的條件，在 PM 台帳自動標記，<strong>先只記錄、不下注</strong>：</p>
 <blockquote><strong>假設 B：</strong> 盤前熱門（開賽 65–82¢），半場落後 3–10 分；對手半場運氣分 ≥ +3，本方 ≤ +3 → 半場後買熱門，持有到結算。</blockquote>
 <p>回測約每季 30 場，大約每週一場。累積 50 場左右的新樣本後，再決定是否升級為正式規則。在那之前，若想小注試驗，必須遵守下半場入場、不加倉、單場 $50 的限制。</p>
-<blockquote><strong>12/3 紀律修訂：</strong> 第 4、5、6、9、12、13、15 條修訂，新增第 16 條（不在翻倍時止盈）、第 17 條（近 10 場相對市場避坑）。現行版見 <a href="discipline.html">紀律清單</a>。</blockquote>
+<blockquote><strong>12/3 紀律修訂：</strong> 第 4、5、6、9、12、13、15 條修訂，新增第 17 條（近 10 場相對市場避坑）；翻倍止盈研究（第 16 號）本人決定不採用。現行版見 <a href="discipline.html">紀律清單</a>。</blockquote>
 <hr>
 <h2>六、資料口徑</h2>
 <ul><li>成交：Polymarket 帳戶成交紀錄（Data API v2 activity），以時間戳對照 ESPN 逐回合 wallclock；錢包地址不寫入日誌。</li><li>開賽價、24h 前、半場與第三節後價格：Polymarket CLOB 分鐘價（主隊 token），半場、第三節後取節末後 60 秒的第一筆價格。台帳本輪尚未更新這批比賽。</li><li>FG、3P 由 ESPN 逐回合計算；賽季基準為 nba.db 中 2026-27 常規賽美東 12/1 之前的累計；σ 按二項抽樣計算。</li><li>規則模擬：$50 按半場後 60 秒價格買入，扣 0.05 × p ×（1 − p）手續費，持有到終場。</li><li>歷史基準：2024-25 至今已結算常規賽，吃單成本另加 1¢ 滑點，以比賽日為單位 bootstrap 95% 區間。</li><li>ESPN <code>site.api.espn.com</code> 今天對本機返回 403，改用 <code>site.web.api.espn.com</code>，內容相同。</li></ul>
