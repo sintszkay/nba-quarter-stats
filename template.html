@@ -92,6 +92,18 @@ td.cell.empty { color: var(--muted); background: var(--mid); cursor: default }
 .wl.w { background: var(--win) } .wl.l { background: var(--lose) }
 .more { margin-top: 10px; font: 500 13px var(--body); color: var(--accent); background: none; border: 1px solid var(--line); border-radius: 6px; padding: 6px 12px; cursor: pointer }
 footer { color: var(--muted); font-size: 12px }
+.eload { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin: 10px 0 6px; padding: 12px; border: 1px dashed var(--line); border-radius: 8px; background: var(--bg) }
+.eload input[type=date] { font: 500 14px var(--body); color: var(--ink); background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 7px 10px }
+.eload > button, .egame { font: 500 13px var(--body); color: var(--ink); background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 8px 12px; cursor: pointer }
+.eload > button:disabled { opacity: .45; cursor: default }
+#eLoad { background: var(--accent); color: var(--accent-ink); border-color: var(--accent) }
+.eload label { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--muted) }
+.egames { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 8px; margin: 6px 0 }
+.egame { display: grid; gap: 2px; text-align: left; background: var(--bg) }
+.egame b { font: 600 14px var(--mono) } .egame span { font-size: 12px; color: var(--muted) }
+.egame[aria-pressed=true] { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent) }
+#eTeam { max-width: 420px; margin: 8px 0 }
+#eInfo { font-size: 13px; color: var(--muted); margin: 4px 0 12px } #eInfo b { color: var(--ink); font-family: var(--mono) }
 .calc { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 20px }
 @media (max-width: 720px) { .calc { grid-template-columns: 1fr } }
 .calc-in { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 12px 14px; align-content: start }
@@ -220,6 +232,12 @@ footer { color: var(--muted); font-size: 12px }
   <section class="panel" aria-label="盘中公允价计算器">
     <h2>盘中公允价计算器</h2>
     <p class="sub">输入赛前胜率（或让分）和当前分差，估算现在的赢球概率，再和市场价对比。模型假设剩余时间按赛前实力发挥，并计入历史上领先平均会缩水的幅度：第1节领先约回吐 29%，半场 21%，第3节 13%。参数由 2021–26 五季常规赛拟合。</p>
+    <div class="eload"><b style="font-size:13px">一键读取 ESPN</b><label>美国日期 <input type="date" id="eD"></label><button type="button" id="eLoad">读取赛程</button><button type="button" id="eRef" disabled>重新读取这场</button><label><input type="checkbox" id="eAuto"> 进行中每 30 秒更新</label>
+      <span style="flex-basis:100%;font-size:12px;color:var(--muted)">点选比赛后自动填入：开赛价（Polymarket，取不到改用 DraftKings 去水赔率）、剩余时间、当前分差、Polymarket 现价。默认看盘前热门，可切换。香港早上的比赛属美国前一天；日期留空即 ESPN 当天。</span></div>
+    <p id="eSt" style="font-size:12px;margin:4px 0"></p>
+    <div id="eGames" class="egames"></div>
+    <div class="seg" id="eTeam" hidden></div>
+    <div id="eInfo"></div>
     <div class="calc">
       <div class="calc-in">
         <label class="ctl"><span>赛前胜率（填开赛前的盘口价）</span><div class="unit"><input type="number" id="cP" min="1" max="99" step="0.5"><em>%</em></div></label>
@@ -691,6 +709,118 @@ $('cM').onkeydown = e => { if (e.key === 'ArrowUp' || e.key === 'ArrowDown') { e
 $('cMs').onclick = () => { cs.m = -cs.m; $('cM').value = sgnTxt(cs.m); calc(); };
 $('cPx').oninput = e => { cs.px = Number(e.target.value) || 50; calc(); };
 calc();
+// ---------- 盘中公允价计算器：一键读取 ESPN ----------
+(() => {
+  const ESPN = 'https://site.web.api.espn.com/apis/site/v2/sports/basketball/nba';
+  const MAP = { WSH: 'WAS', UTAH: 'UTA', NY: 'NYK', GS: 'GSW', SA: 'SAS', NO: 'NOP' };
+  const code = a => MAP[a] || a;
+  const esc = x => String(x ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const hk = t => new Date(t).toLocaleTimeString('zh-HK', { timeZone: 'Asia/Hong_Kong', hour: '2-digit', minute: '2-digit', hour12: false });
+  const getJSON = async u => { const r = await fetch(u, { cache: 'no-store' }); if (!r.ok) throw Error('HTTP ' + r.status); return r.json(); };
+  const ev = { id: null, date: null, side: null, timer: null, busy: false, last: null };
+  const say = (m, err) => { $('eSt').textContent = m; $('eSt').style.color = err ? 'var(--lose)' : 'var(--muted)'; };
+  const nm = a => `${code(a)} ${CN[code(a)] || ''}`.trim();
+
+  async function board() {
+    const d = $('eD').value; say('读取赛程中…');
+    try {
+      const sb = await getJSON(ESPN + '/scoreboard?limit=100' + (d ? '&dates=' + d.replace(/-/g, '') : ''));
+      ev.date = sb.day?.date || d; if (!d && ev.date) $('eD').value = ev.date;
+      const box = $('eGames'); box.innerHTML = '';
+      if (!sb.events?.length) { say('这一天没有比赛。'); return; }
+      for (const e of sb.events) {
+        const co = e.competitions[0], t = {}; for (const x of co.competitors) t[x.homeAway] = x;
+        const st = e.status.type, sc = st.state === 'pre' ? '香港 ' + hk(e.date) + ' 开赛' : `${t.away.score}–${t.home.score} · ${st.state === 'in' ? st.shortDetail : st.description}`;
+        const b = document.createElement('button'); b.type = 'button'; b.className = 'egame'; b.setAttribute('aria-pressed', String(e.id === ev.id));
+        b.innerHTML = `<b>${esc(code(t.away.team.abbreviation))} @ ${esc(code(t.home.team.abbreviation))}</b><span>${esc(sc)}</span>`;
+        b.onclick = () => { for (const x of box.children) x.setAttribute('aria-pressed', 'false'); b.setAttribute('aria-pressed', 'true'); load(e.id); };
+        box.append(b);
+      }
+      say(`美国 ${ev.date}，共 ${sb.events.length} 场。点选比赛，自动填入下面的计算器。`);
+    } catch (e) { say('读取失败：' + e.message, true); }
+  }
+
+  async function pm(away, home, date) {
+    const slug = `nba-${code(away.team.abbreviation).toLowerCase()}-${code(home.team.abbreviation).toLowerCase()}-${date}`;
+    const e = (await getJSON('https://gamma-api.polymarket.com/events?slug=' + slug))[0];
+    const m = e?.markets?.find(x => x.sportsMarketType === 'moneyline'); if (!m) throw Error('找不到 Polymarket 胜负盘');
+    const outs = JSON.parse(m.outcomes), toks = JSON.parse(m.clobTokenIds), hn = home.team.shortDisplayName || home.team.name;
+    const hi = outs.findIndex(o => o.includes(hn) || hn.includes(o)); if (hi < 0) throw Error('Polymarket 队名对不上');
+    let now = null;
+    if (!m.closed) {
+      try { const r = await getJSON('https://clob.polymarket.com/midpoint?token_id=' + toks[hi]); now = Number(r.mid) || null; } catch (_) {}
+      if (now == null) { const b = Number(m.bestBid), a = Number(m.bestAsk); if (b && a && a - b <= .05) now = hi === 0 ? (a + b) / 2 : 1 - (a + b) / 2; }
+    }
+    return { tok: toks[hi], now };
+  }
+  async function tipPrice(tok, tip) {
+    const t0 = Math.floor(tip / 1000);
+    const h = (await getJSON(`https://clob.polymarket.com/prices-history?market=${tok}&startTs=${t0 - 1800}&endTs=${t0 + 60}&fidelity=1`)).history || [];
+    const pre = h.filter(x => x.t <= t0); return pre.length ? pre[pre.length - 1].p : null;
+  }
+  function dk(s) {
+    const pc = (s.pickcenter || [])[0]; const a = pc?.awayTeamOdds?.moneyLine, h = pc?.homeTeamOdds?.moneyLine; if (!a || !h) return null;
+    const imp = ml => ml < 0 ? -ml / (-ml + 100) : 100 / (ml + 100); return { home: imp(h) / (imp(a) + imp(h)), src: (pc.provider?.name || 'ESPN') + ' 赛前赔率（已去水）' };
+  }
+  const clockMin = c => { const s = String(c || '0'); if (s.includes(':')) { const [m, x] = s.split(':'); return Number(m) + Number(x) / 60; } return Number(s) / 60; };
+
+  async function load(id) {
+    if (ev.busy) return; ev.busy = true; if (ev.id !== id) ev.side = null; ev.id = id; $('eRef').disabled = false; say('读取比赛数据中…');
+    try {
+      const s = await getJSON(`${ESPN}/summary?event=${id}`);
+      const co = s.header.competitions[0], t = {}; for (const x of co.competitors) t[x.homeAway] = x;
+      const state = co.status?.type?.state, plays = s.plays || [], lp = plays[plays.length - 1];
+      const wc = plays.find(p => p.wallclock), tip = wc ? Date.parse(wc.wallclock) : Date.parse(co.date);
+      // 价格
+      let homeTip = null, src = 'Polymarket', nowHome = null, pmErr = '';
+      try {
+        const x = await pm(t.away, t.home, ev.date || co.date.slice(0, 10));
+        nowHome = x.now; homeTip = state === 'pre' ? null : await tipPrice(x.tok, tip);
+        if (state === 'pre') homeTip = nowHome ?? homeTip;
+      } catch (e) { pmErr = e.message; }
+      if (homeTip == null) { const d = dk(s); if (d) { homeTip = d.home; src = d.src; } }
+      if (ev.side == null) ev.side = homeTip != null && homeTip < .5 ? 'away' : 'home'; // 默认看盘前热门
+      const me = ev.side, op = me === 'home' ? 'away' : 'home';
+      // 队伍切换
+      $('eTeam').hidden = false;
+      $('eTeam').innerHTML = ['away', 'home'].map(k => `<button type="button" data-k="${k}" aria-pressed="${k === me}">买 ${esc(nm(t[k].team.abbreviation))} 赢</button>`).join('');
+      // 时间、分差
+      const sa = Number(t.away.score || 0), sh = Number(t.home.score || 0), margin = me === 'home' ? sh - sa : sa - sh;
+      let per = lp?.period?.number || 1, clk = clockMin(lp?.clock?.displayValue), minLeft;
+      if (state === 'pre') { per = 1; clk = 12; }
+      minLeft = state === 'post' ? 0 : per <= 4 ? (4 - per) * 12 + clk : clk;
+      if (state === 'in' && per >= 2 && per <= 4 && clk >= 12) { per -= 1; clk = 0; } // 节间：下一节尚未开始，视作上一节结束
+      const atEnd = state === 'in' && clk === 0 && per <= 3;
+      // 填入计算器
+      const myTip = homeTip == null ? null : (me === 'home' ? homeTip : 1 - homeTip);
+      if (myTip != null) cs.p = Math.round(myTip * 200) / 2;
+      cs.m = state === 'pre' ? 0 : margin;
+      if (state === 'pre') cs.t = 'c', cs.min = 48;
+      else if (atEnd) cs.t = String(48 - per * 12);
+      else { cs.t = 'c'; cs.min = Math.round(minLeft * 10) / 10; }
+      const myNow = nowHome == null ? null : (me === 'home' ? nowHome : 1 - nowHome);
+      if (myNow != null) cs.px = Math.min(99, Math.max(1, Math.round(myNow * 100)));
+      else if (state === 'post') cs.px = margin > 0 ? 99 : 1;
+      $('cM').value = (cs.m > 0 ? '+' : '') + cs.m;
+      calc();
+      const when = state === 'pre' ? '未开赛' : state === 'post' ? '已完赛' : atEnd ? `第 ${per} 节结束` : per <= 4 ? `第 ${per} 节 ${lp.clock.displayValue}` : `加时 ${lp.clock.displayValue}`;
+      const tipTxt = myTip == null ? `未能取得开赛价${pmErr ? '（' + esc(pmErr) + '）' : ''}，赛前胜率请手动填` : `${state === 'pre' ? '目前盘口' : '开赛价'} ${(myTip * 100).toFixed(1)}¢（${esc(src)}）`;
+      const nowTxt = myNow == null ? (state === 'post' ? '市场已结算' : '未能取得现价，请手动填') : `现价 ${(myNow * 100).toFixed(1)}¢`;
+      $('eInfo').innerHTML = `<b>${esc(code(t.away.team.abbreviation))} ${sa}–${sh} ${esc(code(t.home.team.abbreviation))}</b> · ${esc(when)} · 剩 ${minLeft.toFixed(1)} 分钟<br>${esc(nm(t[me].team.abbreviation))}：${tipTxt} · ${nowTxt} · 分差 ${margin > 0 ? '+' : ''}${state === 'pre' ? 0 : margin}`;
+      say(`已读取（香港 ${new Date().toLocaleTimeString('zh-HK', { timeZone: 'Asia/Hong_Kong', hour12: false })}）。数值已填入下方，可再手动修改。` + (state === 'in' && !atEnd ? ' 非节末时间点没有实证对照。' : ''));
+      clearInterval(ev.timer); ev.timer = null;
+      if ($('eAuto').checked && state === 'in') ev.timer = setInterval(() => ev.id && load(ev.id), 30000);
+    } catch (e) { say('读取失败：' + e.message, true); }
+    finally { ev.busy = false; }
+  }
+
+  $('eLoad').onclick = board;
+  $('eRef').onclick = () => ev.id && load(ev.id);
+  $('eTeam').onclick = e => { const b = e.target.closest('button'); if (!b || !ev.id) return; ev.side = b.dataset.k; load(ev.id); };
+  $('eAuto').onchange = () => { if (!$('eAuto').checked) { clearInterval(ev.timer); ev.timer = null; } else if (ev.id) load(ev.id); };
+  board();
+  window.fairEspn = { board, load };
+})();
 
 // ---------- PM 台账 ----------
 const LEDGER = __LEDGER__.map(r => { const [d, s, t, start, home, away, op, h24, h1, cl, snap, snapT, hf, af, hw, settled, vol, gid, hist, sp, spo] = r;
