@@ -96,14 +96,14 @@ footer { color: var(--muted); font-size: 12px }
 .eload input[type=date] { font: 500 14px var(--body); color: var(--ink); background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 7px 10px }
 .eload > button, .egame { font: 500 13px var(--body); color: var(--ink); background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 8px 12px; cursor: pointer }
 .eload > button:disabled { opacity: .45; cursor: default }
-#eLoad { background: var(--accent); color: var(--accent-ink); border-color: var(--accent) }
+#eLoad, #qLoad { background: var(--accent); color: var(--accent-ink); border-color: var(--accent) }
 .eload label { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--muted) }
 .egames { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 8px; margin: 6px 0 }
 .egame { display: grid; gap: 2px; text-align: left; background: var(--bg) }
 .egame b { font: 600 14px var(--mono) } .egame span { font-size: 12px; color: var(--muted) }
 .egame[aria-pressed=true] { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent) }
 #eTeam { max-width: 420px; margin: 8px 0 }
-#eInfo { font-size: 13px; color: var(--muted); margin: 4px 0 12px } #eInfo b { color: var(--ink); font-family: var(--mono) }
+#eInfo { font-size: 13px; color: var(--muted); margin: 4px 0 12px } #eInfo b, #qInfo > b { color: var(--ink); font-family: var(--mono) }
 .calc { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 20px }
 @media (max-width: 720px) { .calc { grid-template-columns: 1fr } }
 .calc-in { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 12px 14px; align-content: start }
@@ -257,6 +257,15 @@ footer { color: var(--muted); font-size: 12px }
     </div>
     <h2 style="margin-top:18px;font-size:16px">速查表：该队赛前胜率下，各节末分差对应的公允价（¢）</h2>
     <div class="scroll"><table class="ptab" id="cTab"></table></div>
+  </section>
+
+  <section class="panel" aria-label="一键读取 ESPN：设定分节统计筛选">
+    <div class="eload" style="margin-top:0"><b style="font-size:13px">分节统计 · 一键读取 ESPN</b><label>美国日期 <input type="date" id="qD"></label><button type="button" id="qLoad">读取赛程</button><button type="button" id="qRef" disabled>重新读取这场</button>
+      <span style="flex-basis:100%;font-size:12px;color:var(--muted)">点选比赛后自动设定下面的筛选：球队、主客场、最近一个已完成的节末，以及该节末分差 ±2 分的区间，直接查这支球队历史上同样处境的胜率。默认看盘前热门，可切换球队或节末。香港早上的比赛属美国前一天；日期留空即 ESPN 当天。</span></div>
+    <p id="qSt" style="font-size:12px;margin:4px 0"></p>
+    <div id="qGames" class="egames"></div>
+    <div class="seg" id="qTeam" hidden style="max-width:420px;margin:8px 0"></div>
+    <div id="qInfo" style="font-size:13px;color:var(--muted)"></div>
   </section>
 
   <section class="panel controls" aria-label="筛选条件">
@@ -820,6 +829,106 @@ calc();
   $('eAuto').onchange = () => { if (!$('eAuto').checked) { clearInterval(ev.timer); ev.timer = null; } else if (ev.id) load(ev.id); };
   board();
   window.fairEspn = { board, load };
+})();
+
+// ---------- 分节统计：一键读取 ESPN ----------
+(() => {
+  const ESPN = 'https://site.web.api.espn.com/apis/site/v2/sports/basketball/nba';
+  const MAP = { WSH: 'WAS', UTAH: 'UTA', NY: 'NYK', GS: 'GSW', SA: 'SAS', NO: 'NOP' };
+  const code = a => MAP[a] || a;
+  const esc = x => String(x ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const hk = t => new Date(t).toLocaleTimeString('zh-HK', { timeZone: 'Asia/Hong_Kong', hour: '2-digit', minute: '2-digit', hour12: false });
+  const getJSON = async u => { const r = await fetch(u, { cache: 'no-store' }); if (!r.ok) throw Error('HTTP ' + r.status); return r.json(); };
+  const QL = ['第1节结束', '半场', '第3节结束'];
+  const g = { id: null, date: null, side: null, q: null, data: null, busy: false };
+  const say = (m, err) => { $('qSt').textContent = m; $('qSt').style.color = err ? 'var(--lose)' : 'var(--muted)'; };
+  const nm = a => `${code(a)} ${CN[code(a)] || ''}`.trim();
+
+  async function board() {
+    const d = $('qD').value; say('读取赛程中…');
+    try {
+      const sb = await getJSON(ESPN + '/scoreboard?limit=100' + (d ? '&dates=' + d.replace(/-/g, '') : ''));
+      g.date = sb.day?.date || d; if (!d && g.date) $('qD').value = g.date;
+      const box = $('qGames'); box.innerHTML = '';
+      if (!sb.events?.length) { say('这一天没有比赛。'); return; }
+      for (const e of sb.events) {
+        const co = e.competitions[0], t = {}; for (const x of co.competitors) t[x.homeAway] = x;
+        const s = e.status.type, sc = s.state === 'pre' ? '香港 ' + hk(e.date) + ' 开赛' : `${t.away.score}–${t.home.score} · ${s.state === 'in' ? s.shortDetail : s.description}`;
+        const b = document.createElement('button'); b.type = 'button'; b.className = 'egame'; b.setAttribute('aria-pressed', String(e.id === g.id));
+        b.innerHTML = `<b>${esc(code(t.away.team.abbreviation))} @ ${esc(code(t.home.team.abbreviation))}</b><span>${esc(sc)}</span>`;
+        b.onclick = () => { for (const x of box.children) x.setAttribute('aria-pressed', 'false'); b.setAttribute('aria-pressed', 'true'); load(e.id); };
+        box.append(b);
+      }
+      say(`美国 ${g.date}，共 ${sb.events.length} 场。点选比赛，自动设定下面的筛选条件。`);
+    } catch (e) { say('读取失败：' + e.message, true); }
+  }
+
+  async function homeTip(s, t, tip) {
+    try {
+      const slug = `nba-${code(t.away.team.abbreviation).toLowerCase()}-${code(t.home.team.abbreviation).toLowerCase()}-${g.date || s.header.competitions[0].date.slice(0, 10)}`;
+      const e = (await getJSON('https://gamma-api.polymarket.com/events?slug=' + slug))[0];
+      const m = e?.markets?.find(x => x.sportsMarketType === 'moneyline'); if (!m) throw 0;
+      const outs = JSON.parse(m.outcomes), toks = JSON.parse(m.clobTokenIds), hn = t.home.team.shortDisplayName || t.home.team.name;
+      const hi = outs.findIndex(o => o.includes(hn) || hn.includes(o)); if (hi < 0) throw 0;
+      const t0 = Math.floor(tip / 1000);
+      const h = (await getJSON(`https://clob.polymarket.com/prices-history?market=${toks[hi]}&startTs=${t0 - 1800}&endTs=${Math.min(t0 + 60, Math.floor(Date.now() / 1000))}&fidelity=1`)).history || [];
+      const pre = h.filter(x => x.t <= t0); if (pre.length) return pre[pre.length - 1].p;
+    } catch (_) {}
+    const pc = (s.pickcenter || [])[0], a = pc?.awayTeamOdds?.moneyLine, hm = pc?.homeTeamOdds?.moneyLine;
+    if (!a || !hm) return null; const imp = ml => ml < 0 ? -ml / (-ml + 100) : 100 / (ml + 100); return imp(hm) / (imp(a) + imp(hm));
+  }
+
+  async function load(id) {
+    if (g.busy) return; g.busy = true; if (g.id !== id) { g.side = null; g.q = null; } g.id = id; $('qRef').disabled = false; say('读取比赛数据中…');
+    try {
+      const s = await getJSON(`${ESPN}/summary?event=${id}`);
+      const co = s.header.competitions[0], t = {}; for (const x of co.competitors) t[x.homeAway] = x;
+      const state = co.status?.type?.state, plays = s.plays || [], lp = plays[plays.length - 1];
+      const wc = plays.find(p => p.wallclock), tip = wc ? Date.parse(wc.wallclock) : Date.parse(co.date);
+      const ls = x => (x.linescores || []).map(q => Number(q.displayValue ?? q.value) || 0);
+      // 已完成的节数
+      let per = lp?.period?.number || 0; const c = String(lp?.clock?.displayValue || '');
+      const clk = c.includes(':') ? Number(c.split(':')[0]) + Number(c.split(':')[1]) / 60 : Number(c || 0) / 60;
+      let done = state === 'post' ? 4 : state === 'pre' ? 0 : clk === 0 ? per : clk >= 12 ? per - 1 : per - 1;
+      done = Math.max(0, Math.min(4, done));
+      const ph = await homeTip(s, t, tip);
+      if (g.side == null) g.side = ph != null && ph < .5 ? 'away' : 'home';
+      g.data = { t, state, ls: { away: ls(t.away), home: ls(t.home) }, done, ph, per, clock: c };
+      if (g.q == null || g.q >= Math.min(3, done)) g.q = Math.min(3, done) - 1; // 默认最近一个已完成的节末
+      apply();
+      say(`已读取（香港 ${new Date().toLocaleTimeString('zh-HK', { timeZone: 'Asia/Hong_Kong', hour12: false })}）。筛选条件已设定，可再手动修改。`);
+    } catch (e) { say('读取失败：' + e.message, true); }
+    finally { g.busy = false; }
+  }
+
+  function apply() {
+    const { t, state, ls, done, ph, per, clock } = g.data, me = g.side, op = me === 'home' ? 'away' : 'home';
+    const M = [0, 1, 2].map(i => i < done ? ls[me].slice(0, i + 1).reduce((a, b) => a + b, 0) - ls[op].slice(0, i + 1).reduce((a, b) => a + b, 0) : null);
+    st.team = code(t[me].team.abbreviation); st.site = me; st.vs = '';
+    let setTxt = '';
+    if (g.q >= 0 && M[g.q] !== null) {
+      const m = M[g.q]; st.q = g.q; st.mode = 'range'; st.x = m - 2; st.y = m + 2;
+      setTxt = `${QL[g.q]}分差 ${m > 0 ? '+' : ''}${m}，查 ${m - 2}~${m + 2} 分`;
+    } else setTxt = '还没有完成的节末，只设定球队和场地';
+    render();
+    $('qTeam').hidden = false;
+    $('qTeam').innerHTML = ['away', 'home'].map(k => `<button type="button" data-k="${k}" aria-pressed="${k === me}">看 ${esc(nm(t[k].team.abbreviation))}</button>`).join('');
+    const sa = Number(t.away.score || 0), sh = Number(t.home.score || 0);
+    const when = state === 'pre' ? '未开赛' : state === 'post' ? '已完赛' : per > 4 ? `加时 ${clock}` : `第 ${per} 节 ${clock}`;
+    const myTip = ph == null ? null : me === 'home' ? ph : 1 - ph;
+    const chips = M.map((m, i) => m === null ? '' : `<button type="button" class="egame qchip" data-q="${i}" aria-pressed="${i === g.q}"><b>${QL[i]}</b><span>${m > 0 ? '领先 ' + m : m < 0 ? '落后 ' + -m : '平局'}</span></button>`).join('');
+    $('qInfo').innerHTML = `<b>${esc(code(t.away.team.abbreviation))} ${sa}–${sh} ${esc(code(t.home.team.abbreviation))}</b> · ${esc(when)}` +
+      (myTip != null ? ` · ${esc(code(t[me].team.abbreviation))} 开赛价 ${(myTip * 100).toFixed(1)}¢（${myTip >= .5 ? '盘前热门' : '盘前冷门'}）` : '') +
+      `<br>已设定：${esc(nm(t[me].team.abbreviation))} · ${me === 'home' ? '主场' : '客场'} · ${esc(setTxt)}；对手不限、赛季保持原选择。` +
+      (chips ? `<div class="egames" style="margin-top:6px">${chips}</div>` : '');
+  }
+
+  $('qLoad').onclick = board;
+  $('qRef').onclick = () => g.id && load(g.id);
+  $('qTeam').onclick = e => { const b = e.target.closest('button'); if (!b || !g.data) return; g.side = b.dataset.k; apply(); };
+  $('qInfo').onclick = e => { const b = e.target.closest('button[data-q]'); if (!b || !g.data) return; g.q = Number(b.dataset.q); apply(); };
+  board();
+  window.qEspn = { board, load };
 })();
 
 // ---------- PM 台账 ----------
